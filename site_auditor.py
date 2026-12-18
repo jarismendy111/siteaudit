@@ -32,6 +32,7 @@ from config import (
     PARKED_DOMAIN_SIGNATURES,
     REFERRAL_NETWORK_PATTERNS,
     REQUEST_TIMEOUT_SECONDS,
+    SCORE_WEIGHTS,
     SLOW_LOAD_THRESHOLD_SECONDS,
     THIN_CONTENT_WORD_THRESHOLD,
     USER_AGENT,
@@ -49,7 +50,10 @@ def looks_nonprofit(text):
         return True
     return sum(1 for r in NONPROFIT_WEAK_RES if r.search(text)) >= 2
 
-COPYRIGHT_YEAR_RE = re.compile(r"(?:©|\(c\)|copyright)\s*\D{0,15}?(20\d{2}|19\d{2})", re.IGNORECASE)
+# The year after the copyright sign, plus the end of a range ("© 2010-2026").
+COPYRIGHT_YEAR_RE = re.compile(
+    r"(?:©|\(c\)|copyright)\s*\D{0,15}?(20\d{2}|19\d{2})(?:\s*[-–—]\s*(20\d{2}|19\d{2}))?", re.IGNORECASE
+)
 PHONE_RE = re.compile(r"(\(?\d{3}\)?[\s.-]?\d{3}[\s.-]?\d{4})")
 INSTAGRAM_URL_RE = re.compile(
     r"https?://(?:www\.)?instagram\.com/([a-zA-Z0-9_.]+)", re.IGNORECASE
@@ -383,6 +387,44 @@ class AuditResult:
     site_text: str = None            # lowercased text of the pages read (services)
 
 
+def score_checks(r):
+    """{check: passed} for the scored checks that could run on this result,
+    keyed like config.SCORE_WEIGHTS. Empty when the page itself was never
+    read (robots.txt, bot protection, site down)."""
+    if not r.content_checked:
+        return {}
+    checks = {
+        "https": r.is_https,
+        "certificate": r.is_https and r.ssl_valid and not r.ssl_warning,
+        "mobile_viewport": r.has_viewport_meta,
+        "call_to_action": r.has_cta,
+        "contact_form": r.has_contact_form,
+        "content": not r.is_thin_content,
+        "structured_data": r.has_structured_data,
+        "no_builder_badge": not r.has_builder_badge,
+    }
+    if r.pagespeed_score is not None or r.load_time_seconds is not None:
+        checks["speed"] = not r.is_slow
+    if r.copyright_year:
+        checks["copyright_year"] = not r.is_outdated_copyright
+    return checks
+
+
+def site_score(r):
+    """0-100: the weighted share of the ten checks in config.SCORE_WEIGHTS
+    that this site passes. A check that couldn't run is left out and the
+    rest are rescaled. 0 for a site that is down, parked or behind a
+    certificate warning; None when the page couldn't be read at all."""
+    if r.is_site_down or r.ssl_warning or (not r.reachable and r.fetch_error):
+        return 0
+    checks = score_checks(r)
+    if not checks:
+        return None
+    possible = sum(SCORE_WEIGHTS[name] for name in checks)
+    earned = sum(SCORE_WEIGHTS[name] for name, passed in checks.items() if passed)
+    return round(100 * earned / possible)
+
+
 # Status codes that overwhelmingly mean "a bot-protection layer (Cloudflare,
 # Akamai, PerimeterX, ...) blocked our scraper," not "this site is down" —
 # extremely common on perfectly healthy small-business sites. Score these as
@@ -435,11 +477,9 @@ def _find_builder_badge(html_lower):
 
 
 def _extract_copyright_year(text):
-    matches = COPYRIGHT_YEAR_RE.findall(text)
-    if not matches:
-        return None
-    years = [int(y) for y in matches]
-    return max(years)  # most recent year mentioned, in case of a range like 2018-2024
+    # Most recent year mentioned, so "© 2010-2026" counts as 2026, not 2010.
+    years = [int(y) for match in COPYRIGHT_YEAR_RE.findall(text) for y in match if y]
+    return max(years) if years else None
 
 
 def _has_contact_cta(soup, text):

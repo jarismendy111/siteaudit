@@ -51,6 +51,24 @@ OUTDATED_YEAR_THRESHOLD = 2019
 
 THIN_CONTENT_WORD_THRESHOLD = 150
 
+# The 0-100 site score: ten checks, weighted by what a failure costs a small
+# business. A phone visitor who can't read the page or find a way to call is
+# a lost customer; a stale copyright line is cosmetic. The weights add up to
+# 100. A check that couldn't run (no copyright line on the page) is left out
+# and the others are rescaled.
+SCORE_WEIGHTS = {
+    "https": 15,
+    "certificate": 10,
+    "mobile_viewport": 15,
+    "call_to_action": 15,
+    "speed": 10,
+    "contact_form": 10,
+    "content": 10,
+    "structured_data": 5,
+    "copyright_year": 5,
+    "no_builder_badge": 5,
+}
+
 # Free-tier site builder signatures to look for in page HTML/text.
 BUILDER_BADGE_SIGNATURES = [
     "wix.com",

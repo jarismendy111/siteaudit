@@ -8,7 +8,8 @@ SiteAudit: audit a small-business website from the command line.
 Reports HTTPS and the certificate, the mobile viewport, response time,
 contact calls-to-action, online booking, structured data, thin or outdated
 content, dead or parked domains, free-builder badges, and Google Ads /
-Meta Pixel tags already on the site.
+Meta Pixel tags already on the site, then a 0-100 site score from ten
+weighted checks (config.SCORE_WEIGHTS).
 """
 import argparse
 import json
@@ -16,7 +17,7 @@ import os
 import sys
 from dataclasses import asdict
 
-from site_auditor import apply_pagespeed_score, audit_website, audit_websites_concurrently
+from site_auditor import apply_pagespeed_score, audit_website, audit_websites_concurrently, site_score
 
 try:  # optional: read PAGESPEED_API_KEY from a .env file
     from dotenv import load_dotenv
@@ -91,12 +92,15 @@ def print_report(label, r):
         print(f"  {state:<4}  {check:<{width}}  {detail}")
     counts = {s: sum(1 for st, _, _ in rows if st == s) for s in (PASS, WARN, FAIL)}
     print(f"  {counts[PASS]} passed, {counts[WARN]} warnings, {counts[FAIL]} failed")
+    score = site_score(r)
+    print(f"  Site score: {score}/100" if score is not None else "  Site score: not scored (the page couldn't be read)")
 
 
 def as_json(r):
     data = asdict(r)
     for noisy in ("site_text", "owner_candidates"):
         data.pop(noisy, None)
+    data["site_score"] = site_score(r)
     return data
 
 
